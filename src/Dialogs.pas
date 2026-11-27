@@ -799,7 +799,9 @@ begin
     evKeyDown: begin
       if Title <> '' then begin
         C := HotKey(Title);
-        if (Event.KeyCode = GetAltCode(C)) or
+        { C = #0 (no hotkey) must not match: GetAltCode(#0) is 0, and so is the
+          KeyCode of every typed character above U+00FF. }
+        if ((C <> #0) and (Event.KeyCode = GetAltCode(C))) or
            ((Owner.Phase = phPostProcess) and (C <> #0) and
             (UpCase(Char(Event.CharCode)) = C)) or
            ((State and sfFocused <> 0) and (Event.CharCode = AnsiChar(' '))) then begin
@@ -910,20 +912,24 @@ const
 
 function TCluster.ColXForItem(Item: Integer): Integer;
 var
-  ItemRow, J, Idx: Integer;
+  ItemCol, J, K, W, MaxW, Last: Integer;
 begin
-  { X of the cell holding Item, packing its row left-to-right exactly like
-    DrawBox: each preceding item in the same row advances by icon + label + 2. }
+  { X of the cell holding Item. Columns are aligned: every column is as wide
+    as its widest label (icon + label + 2), so the items of a multi-row
+    cluster line up under each other. DrawBox, FindSel and the cursor all
+    place items through this one function. }
   Result := 0;
-  if (Strings = nil) or (Size.Y <= 0) then Exit;
-  ItemRow := Item mod Size.Y;
-  J := 0;
-  while True do begin
-    Idx := J * Size.Y + ItemRow;
-    if Idx = Item then Exit;
-    if Idx >= Strings.Count then Exit;
-    Inc(Result, ClusterIconCells + CStrLen(Strings[Idx]) + 2);
-    Inc(J);
+  if (Strings = nil) or (Size.Y <= 0) or (Item < 0) then Exit;
+  ItemCol := Item div Size.Y;
+  for J := 0 to ItemCol - 1 do begin
+    MaxW := 0;
+    Last := (J + 1) * Size.Y - 1;
+    if Last > Strings.Count - 1 then Last := Strings.Count - 1;
+    for K := J * Size.Y to Last do begin
+      W := CStrLen(Strings[K]);
+      if W > MaxW then MaxW := W;
+    end;
+    Inc(Result, ClusterIconCells + MaxW + 2);
   end;
 end;
 
@@ -931,25 +937,21 @@ function TCluster.FindSel(P: TPoint): Integer;
 var
   J, Cur, Col, ItemW: Integer;
 begin
-  { The columns DrawBox produces are ragged: every row packs its items
-    independently, so a column's X depends on the label lengths in that row.
-    Walk the clicked row the same way DrawBox draws it and return the item
-    whose cell contains P.X. The previous even-division guess only matched when
-    the click landed far to the right of the labels. }
+  { Return the item whose own cell (icon + label + 2) contains the click,
+    using the same aligned column positions DrawBox draws at. }
   Result := -1;
   MakeLocal(P, P);
   if (Strings = nil) or (Size.Y <= 0) then Exit;
   if (P.Y < 0) or (P.Y >= Size.Y) or (P.X < 0) then Exit;
-  Col := 0;
   for J := 0 to (Strings.Count - 1) div Size.Y do begin
     Cur := J * Size.Y + P.Y;
     if Cur >= Strings.Count then Break;
+    Col := ColXForItem(Cur);
     ItemW := ClusterIconCells + CStrLen(Strings[Cur]) + 2;
     if (P.X >= Col) and (P.X < Col + ItemW) then begin
       Result := Cur;
       Exit;
     end;
-    Inc(Col, ItemW);
   end;
 end;
 
@@ -985,10 +987,11 @@ begin
 
   for I := 0 to Size.Y - 1 do begin
     DrawChar(B, 0, ' ', Byte(CNorm), Size.X);
-    Col := 0;
     for J := 0 to (StringCount - 1) div Size.Y do begin
       Cur := J * Size.Y + I;
       if Cur < StringCount then begin
+        Col := ColXForItem(Cur);
+        if Col >= Size.X then Break;
         if not ButtonState(Cur) then
           Color := CDis
         else if (Cur = Sel) and (State and sfFocused <> 0) then
@@ -1003,7 +1006,6 @@ begin
 
         S := Strings[Cur];
         DrawCStr(B, Col + CStrLen(Icon), S, Color);
-        Inc(Col, CStrLen(Icon) + CStrLen(S) + 2);
       end;
     end;
     WriteLine(0, I, Size.X, 1, B);
@@ -1104,7 +1106,8 @@ begin
       for I := 0 to StringCount - 1 do begin
         S := Strings[I];
         C := HotKey(S);
-        if (GetAltCode(C) = Event.KeyCode) or
+        { C = #0 (no hotkey) must not match - see TButton.HandleEvent }
+        if ((C <> #0) and (GetAltCode(C) = Event.KeyCode)) or
            ((Owner.Phase = phPostProcess) and (C <> #0) and
             (UpCase(Char(Event.CharCode)) = C)) then begin
           if ButtonState(I) then begin
@@ -1487,7 +1490,8 @@ begin
   end else if Event.What = evKeyDown then begin
     if Text <> '' then begin
       C := HotKey(Text);
-      if (GetAltCode(C) = Event.KeyCode) or
+      { C = #0 (no hotkey) must not match - see TButton.HandleEvent }
+      if ((C <> #0) and (GetAltCode(C) = Event.KeyCode)) or
          ((Owner.Phase = phPostProcess) and (C <> #0) and
           (UpCase(Char(Event.CharCode)) = C)) then begin
         if Link <> nil then begin
